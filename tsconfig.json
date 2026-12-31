@@ -2,12 +2,23 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
+    "allowImportingTsExtensions": true,
 
     "ignoreDeprecations": "6.0",
     "baseUrl": ".",
 
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@assets/*": ["./assets/*"],
+      "@components/*": ["./src/modules/dashboard/components/*"],
+      "@constants/*": ["./src/modules/dashboard/constants/*"],
+      "@hooks/*": ["./src/modules/dashboard/hooks/*"],
+      "@navigation/*": ["./src/modules/dashboard/navigation/*"],
+      "@screens/*": ["./src/modules/dashboard/screens/*"],
+      "@services/*": ["./src/modules/dashboard/services/*"],
+      "@store/*": ["./src/modules/dashboard/store/*"],
+      "@styles/*": ["./src/modules/dashboard/styles/*"],
+      "@utils/*": ["./src/modules/dashboard/utils/*"]
     }
   }
 }
