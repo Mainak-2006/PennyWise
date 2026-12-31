@@ -5,7 +5,7 @@
     "scheme": "pennywise",
     "version": "1.0.0",
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/pennywise-icon.png"
     },
     "experiments": {
       "tsconfigPaths": true
@@ -23,18 +23,19 @@
       "expo-sharing"
     ],
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/pennywise-icon.png",
     "userInterfaceStyle": "light",
     "assetBundlePatterns": [
       "**/*"
     ],
     "ios": {
+      "bundleIdentifier": "com.pennywise.app",
       "supportsTablet": true
     },
     "android": {
       "package": "com.pennywise.app",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
+        "foregroundImage": "./assets/pennywise-icon.png",
         "backgroundColor": "#ffffff"
       }
     },
