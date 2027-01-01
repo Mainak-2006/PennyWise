@@ -6,7 +6,7 @@ import { ArrowLeft, Delete, KeyRound, LockKeyhole, ShieldCheck } from 'lucide-re
 import {
   PinVerificationDialog,
   type PinVerificationStatus,
-} from '@components/PinVerificationDialog';
+} from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { PIN_LENGTH, setStoredPin, verifyStoredPin } from '@/security/pin';
 
 type Step = 'current' | 'create' | 'confirm';

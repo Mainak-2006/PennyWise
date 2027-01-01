@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 import { ArrowLeft, ShieldCheck } from 'lucide-react-native';
 
-import { PinVerificationDialog } from '@components/PinVerificationDialog';
+import { PinVerificationDialog } from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { AutoSaveFields } from '@components/ui/AutoSaveFields';
 import { KeyBoardViewProvider } from '@components/ui/KeyBoardViewProvider';
 import { DatePicker } from '@components/ui/DatePicker';

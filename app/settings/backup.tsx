@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react-native';
 
-import { PinVerificationDialog } from '@components/PinVerificationDialog';
+import { PinVerificationDialog } from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { useBackupRestore } from '@components/ui/BackupRestoreProvider';
 import {
   applyBackupData,

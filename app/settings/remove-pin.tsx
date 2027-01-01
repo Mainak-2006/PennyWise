@@ -6,7 +6,7 @@ import { ArrowLeft, Delete, ShieldOff, ShieldCheck } from 'lucide-react-native';
 import {
   PinVerificationDialog,
   type PinVerificationStatus,
-} from '@components/PinVerificationDialog';
+} from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { clearStoredPin, PIN_LENGTH, verifyStoredPin } from '@/security/pin';
 
 type DialogState = {

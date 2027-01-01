@@ -9,7 +9,7 @@ import {
   PieChart,
 } from 'lucide-react-native';
 
-import { PinVerificationDialog } from '@components/PinVerificationDialog';
+import { PinVerificationDialog } from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { useAccounts } from '@components/ui/AccountsProvider';
 import { DatePicker } from '@components/ui/DatePicker';
 import { useTransactions } from '@components/ui/TransactionsProvider';

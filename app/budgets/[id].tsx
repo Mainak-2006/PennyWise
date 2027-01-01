@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AlertTriangle, ArrowLeft, Pencil, Target, Trash2 } from 'lucide-react-native';
 
-import { PinVerificationDialog } from '@components/PinVerificationDialog';
+import { PinVerificationDialog } from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { ProgressMeter } from '@components/ui/ProgressMeter';
 import { TransactionRow } from '@components/ui/TransactionRow';
 import { useAccounts } from '@components/ui/AccountsProvider';

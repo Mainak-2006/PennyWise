@@ -14,7 +14,7 @@ import { ArrowLeft, Delete, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-r
 import {
   PinVerificationDialog,
   type PinVerificationStatus,
-} from '@components/PinVerificationDialog';
+} from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { useBackupRestore } from '@components/ui/BackupRestoreProvider';
 import {
   clearAppData,

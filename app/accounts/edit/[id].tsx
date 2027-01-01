@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-nativ
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, ShieldCheck, Wallet } from 'lucide-react-native';
 
-import { PinVerificationDialog } from '@components/PinVerificationDialog';
+import { PinVerificationDialog } from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { KeyBoardViewProvider } from '@components/ui/KeyBoardViewProvider';
 import { useAccounts } from '@components/ui/AccountsProvider';
 import {

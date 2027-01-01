@@ -12,7 +12,7 @@ import {
   TrendingDown,
 } from 'lucide-react-native';
 
-import { PinVerificationDialog } from '@components/PinVerificationDialog';
+import { PinVerificationDialog } from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { AutoSaveCard } from '@components/ui/AutoSaveCard';
 import { ProgressMeter } from '@components/ui/ProgressMeter';
 import { useGoals } from '@components/ui/GoalsProvider';

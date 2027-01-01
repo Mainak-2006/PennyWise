@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { ArrowLeft, ShieldCheck } from 'lucide-react-native';
 
-import { PinVerificationDialog } from '@components/PinVerificationDialog';
+import { PinVerificationDialog } from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { KeyBoardViewProvider } from '@components/ui/KeyBoardViewProvider';
 import { DEFAULT_CURRENCY } from '@services/accounts';
 import { type Budget, type NewBudget } from '@services/budgets';

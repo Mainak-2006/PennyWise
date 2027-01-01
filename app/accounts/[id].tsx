@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'rea
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Pencil, Plus, Receipt, Repeat, Trash2, Wallet } from 'lucide-react-native';
 
-import { PinVerificationDialog } from '@components/PinVerificationDialog';
+import { PinVerificationDialog } from '@/modules/dashboard/components/ui/PinVerificationDialog';
 import { AccountTypeIcon } from '@components/ui/AccountTypeIcon';
 import { useAccounts } from '@components/ui/AccountsProvider';
 import { useRecurring } from '@components/ui/RecurringProvider';

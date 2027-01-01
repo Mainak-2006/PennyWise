@@ -251,8 +251,61 @@ test('affordability warns when exceeding total account balance', () => {
 test('empty and fallback inputs return helpful suggestions without throwing', () => {
   assert.ok(askAssistant('', makeContext()).suggestions.length > 0);
   assert.ok(askAssistant('hello', makeContext()).bullets.length > 0);
-  assert.ok(askAssistant('xyzzy plugh 123', makeContext()).suggestions.length > 0);
+  const fallback = askAssistant('xyzzy plugh 123', makeContext());
+  assert.ok(fallback.suggestions.length > 0);
+  assert.equal(fallback.meta?.intent, 'fallback');
   assert.ok(
     askAssistant('open budgets', makeContext()).actions.some((a) => a.route === '/budgets')
   );
+});
+
+test('daily safe spend uses budget remaining and days left in month', () => {
+  const reply = askAssistant('How much can I spend today?', makeContext());
+  assert.equal(reply.meta?.intent, 'daily_safe_spend');
+  assert.match(reply.text, /per day/i);
+  assert.ok((reply.bullets ?? []).some((b) => /Budget remaining/i.test(b)));
+});
+
+test('daily safe spend falls back to balance pacing when no budgets exist', () => {
+  const reply = askAssistant('safe to spend today', makeContext({ budgets: [] }));
+  assert.equal(reply.meta?.intent, 'daily_safe_spend');
+  assert.match(reply.text, /No budgets set/i);
+  assert.match(reply.text, /₹/);
+});
+
+test('month comparison reports deltas vs previous month', () => {
+  const reply = askAssistant('Compare to last month', makeContext());
+  assert.equal(reply.meta?.intent, 'month_comparison');
+  assert.match(reply.text, /Dec 2026 vs Nov 2026/);
+  const joined = (reply.bullets ?? []).join('\n');
+  assert.match(joined, /Expenses:/);
+  assert.match(joined, /Income:/);
+  assert.match(joined, /Biggest change/);
+});
+
+test('recent transactions returns latest items with activity action', () => {
+  const reply = askAssistant('show recent transactions', makeContext());
+  assert.equal(reply.meta?.intent, 'recent_transactions');
+  assert.ok((reply.bullets ?? []).length >= 3);
+  assert.ok(reply.actions.some((a) => a.route === '/(tabs)/activity'));
+});
+
+test('search finds transactions by note/category keyword', () => {
+  const reply = askAssistant('find uber', makeContext());
+  assert.equal(reply.meta?.intent, 'search');
+  assert.match(reply.text, /uber/i);
+  assert.ok((reply.bullets ?? []).some((b) => /Uber/i.test(b)));
+});
+
+test('insights surfaces actionable observations', () => {
+  const reply = askAssistant('any insights?', makeContext());
+  assert.equal(reply.meta?.intent, 'insights');
+  assert.ok((reply.bullets ?? []).length > 0);
+});
+
+test('quick-add reply includes intent metadata', () => {
+  const reply = askAssistant('Spent ₹240 on lunch', makeContext());
+  assert.ok(reply.draft);
+  assert.equal(reply.meta?.intent, 'quick_add');
+  assert.ok(reply.meta.confidence >= 0.7);
 });

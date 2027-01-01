@@ -72,6 +72,12 @@ export type AssistantReply = {
   draft?: TransactionDraft;
   actions?: AssistantAction[];
   suggestions?: string[];
+  /** Optional structured metadata for UI clients (backward compatible). */
+  meta?: {
+    intent?: string;
+    confidence?: number; // 0-1
+    month?: string;
+  };
 };
 
 export const ASSISTANT_EXPENSE_CATEGORIES = [
@@ -99,6 +105,9 @@ export const ASSISTANT_SUGGESTIONS: readonly string[] = [
   'This month summary',
   'Can I afford ₹5,000?',
   'How are my goals?',
+  'How much can I spend today?',
+  'Compare to last month',
+  'Show recent transactions',
 ];
 
 export const ASSISTANT_QUICK_PROMPTS: readonly string[] = [
@@ -108,6 +117,8 @@ export const ASSISTANT_QUICK_PROMPTS: readonly string[] = [
   'Balance',
   'How are my goals?',
   'Biggest expenses',
+  'Spend today?',
+  'Compare months',
 ];
 
 const CURRENCY = '₹';
@@ -640,6 +651,10 @@ function extractNote(
 // Transaction draft builder
 // ---------------------------------------------------------------------------
 
+function categoryFromDraft(draft: TransactionDraft): string {
+  return draft.category || 'Other';
+}
+
 function buildDraft(
   input: string,
   type: 'expense' | 'income',
@@ -716,6 +731,261 @@ function sumByTypeAndCategory(
     count += 1;
   }
   return { total, count };
+}
+
+function daysInMonth(month: string): number {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(y, m, 0).getDate();
+}
+
+function dayOfMonthFromISO(iso: string): number {
+  return Number(iso.slice(8, 10)) || 1;
+}
+
+function remainingDaysInMonth(todayISO: string): number {
+  const month = monthKeyOf(todayISO);
+  const dim = daysInMonth(month);
+  const day = dayOfMonthFromISO(todayISO);
+  return Math.max(1, dim - day + 1);
+}
+
+function sumExpensesInRange(transactions: AssistantTransaction[], startISO: string, endISO: string): number {
+  let total = 0;
+  for (const t of transactions) {
+    if (t.type !== 'expense') continue;
+    if (t.date >= startISO && t.date <= endISO) total += t.amount;
+  }
+  return total;
+}
+
+function buildSpendingInsights(ctx: AssistantContext, month: string, todayISO: string): string[] {
+  const lines = getBudgetLines(ctx.budgets, ctx.transactions, month);
+  const insights: string[] = [];
+  const over = lines.filter((l) => l.remaining < 0);
+  if (over.length > 0) {
+    insights.push(`Over budget in ${over.slice(0, 2).map((l) => l.category).join(', ')}.`);
+  } else if (lines.length > 0) {
+    const tight = lines.filter((l) => l.remaining >= 0 && l.percent >= 80).sort((a, b) => b.percent - a.percent)[0];
+    if (tight) insights.push(`${tight.category} is at ${Math.round(tight.percent)}% of its limit.`);
+  }
+
+  const monthExpenses = ctx.transactions.filter((t) => t.type === 'expense' && t.date.startsWith(month));
+  if (monthExpenses.length > 0) {
+    const totals = new Map<string, number>();
+    for (const t of monthExpenses) totals.set(t.category || 'Other', (totals.get(t.category || 'Other') ?? 0) + t.amount);
+    const top = [...totals.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (top) insights.push(`Top category this month: ${top[0]} (${formatMoney(top[1])}).`);
+  }
+
+  const prevMonth = shiftMonth(month, -1);
+  const prev = sumByTypeAndCategory(ctx.transactions, prevMonth, 'expense').total;
+  const curr = sumByTypeAndCategory(ctx.transactions, month, 'expense').total;
+  if (prev > 0) {
+    const diff = ((curr - prev) / prev) * 100;
+    if (Math.abs(diff) >= 10) {
+      insights.push(`${diff > 0 ? 'Up' : 'Down'} ${Math.abs(Math.round(diff))}% vs ${formatMonthLabel(prevMonth)}.`);
+    }
+  }
+
+  const last7Start = shiftDays(todayISO, -6);
+  const last7 = sumExpensesInRange(ctx.transactions, last7Start, todayISO);
+  if (last7 > 0 && month === monthKeyOf(todayISO)) {
+    insights.push(`Last 7 days spending: ${formatMoney(last7)}.`);
+  }
+  return insights.slice(0, 3);
+}
+
+function answerDailySafeSpend(ctx: AssistantContext, todayISO: string): AssistantReply {
+  const month = monthKeyOf(todayISO);
+  const label = formatMonthLabel(month);
+  const lines = getBudgetLines(ctx.budgets, ctx.transactions, month);
+  const daysLeft = remainingDaysInMonth(todayISO);
+
+  if (lines.length > 0) {
+    const remaining = lines.reduce((s, l) => s + l.remaining, 0);
+    const safePerDay = remaining / daysLeft;
+    const tight = lines.filter((l) => l.remaining > 0).sort((a, b) => a.remaining / a.limit - b.remaining / b.limit)[0];
+    const bullets = [
+      `Budget remaining (all categories): ${formatMoney(remaining)} over ${daysLeft} day${daysLeft === 1 ? '' : 's'}.`,
+    ];
+    if (tight) {
+      bullets.push(`Tightest category: ${tight.category} (${formatMoney(Math.max(0, tight.remaining))} left).`);
+    }
+    const over = lines.filter((l) => l.remaining < 0);
+    if (over.length > 0) bullets.push(`Already over in: ${over.map((l) => l.category).join(', ')}.`);
+    return {
+      text:
+        remaining <= 0
+          ? `You've used up your budget buffer for ${label}. Best to pause non-essential spending today.`
+          : `You can spend about ${formatMoney(Math.max(0, safePerDay))} per day for the rest of ${label} and stay within budget.`,
+      bullets,
+      actions: [{ label: 'Open budgets', route: '/budgets' }],
+      meta: { intent: 'daily_safe_spend', confidence: 0.9, month },
+    };
+  }
+
+  const totalBalance = ctx.accounts.reduce((s, a) => s + a.balance, 0);
+  if (ctx.accounts.length === 0) {
+    return {
+      text: 'Add accounts and/or budgets first so I can estimate a safe daily spend.',
+      actions: [
+        { label: 'Add an account', route: '/accounts/add' },
+        { label: 'Create a budget', route: '/budgets/add' },
+      ],
+      meta: { intent: 'daily_safe_spend', confidence: 0.7, month },
+    };
+  }
+  const safePerDay = totalBalance / daysLeft;
+  return {
+    text: `No budgets set. Based on your current balance (${formatMoney(totalBalance)}) and ${daysLeft} day${daysLeft === 1 ? '' : 's'} left in ${label}, a cautious pace is about ${formatMoney(safePerDay)} per day.`,
+    bullets: ['Tip: set category budgets for a more accurate daily limit.'],
+    actions: [
+      { label: 'Create a budget', route: '/budgets/add' },
+      { label: 'Open wallets', route: '/(tabs)/wallets' },
+    ],
+    meta: { intent: 'daily_safe_spend', confidence: 0.65, month },
+  };
+}
+
+function answerRecentTransactions(ctx: AssistantContext, todayISO: string, limit = 5): AssistantReply {
+  const items = [...ctx.transactions]
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+    .slice(0, limit);
+  if (items.length === 0) {
+    return {
+      text: 'No transactions recorded yet. You can log one by typing something like "Spent ₹240 on lunch".',
+      suggestions: ['Spent ₹240 on lunch', 'Received ₹5,000 freelance'],
+      meta: { intent: 'recent_transactions', confidence: 0.9 },
+    };
+  }
+  const accountNames = new Map(ctx.accounts.map((a) => [a.id, a.name]));
+  return {
+    text: `Your ${items.length} most recent transactions:`,
+    bullets: items.map((t) => {
+      const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '-' : '';
+      const label = t.note || t.category || (t.type === 'income' ? 'Income' : 'Expense');
+      const acct = accountNames.get(t.accountId);
+      return `${formatShortDate(t.date, todayISO)} • ${label}: ${sign}${formatMoney(t.amount)}${acct ? ` • ${acct}` : ''}`;
+    }),
+    actions: [{ label: 'Open activity', route: '/(tabs)/activity' }],
+    meta: { intent: 'recent_transactions', confidence: 0.95 },
+  };
+}
+
+function answerMonthComparison(ctx: AssistantContext, month: string): AssistantReply {
+  const prev = shiftMonth(month, -1);
+  const currExpense = sumByTypeAndCategory(ctx.transactions, month, 'expense').total;
+  const prevExpense = sumByTypeAndCategory(ctx.transactions, prev, 'expense').total;
+  const currIncome = sumByTypeAndCategory(ctx.transactions, month, 'income').total;
+  const prevIncome = sumByTypeAndCategory(ctx.transactions, prev, 'income').total;
+
+  const bullets: string[] = [];
+  const expenseDelta = currExpense - prevExpense;
+  const incomeDelta = currIncome - prevIncome;
+  bullets.push(
+    `Expenses: ${formatMoney(currExpense)} (${expenseDelta >= 0 ? '+' : ''}${formatMoney(expenseDelta)} vs ${formatMonthLabel(prev)})`
+  );
+  bullets.push(
+    `Income: ${formatMoney(currIncome)} (${incomeDelta >= 0 ? '+' : ''}${formatMoney(incomeDelta)} vs ${formatMonthLabel(prev)})`
+  );
+
+  // biggest category change
+  const currCats = topCategories(ctx.transactions, month, 'expense', 10);
+  const prevMap = new Map(topCategories(ctx.transactions, prev, 'expense', 20).map((c) => [c.category, c.amount]));
+  let biggest: { category: string; delta: number } | null = null;
+  for (const c of currCats) {
+    const delta = c.amount - (prevMap.get(c.category) ?? 0);
+    if (!biggest || Math.abs(delta) > Math.abs(biggest.delta)) biggest = { category: c.category, delta };
+  }
+  if (biggest && Math.abs(biggest.delta) >= 1) {
+    bullets.push(
+      `Biggest change: ${biggest.category} ${biggest.delta >= 0 ? 'up' : 'down'} ${formatMoney(Math.abs(biggest.delta))}.`
+    );
+  }
+
+  const trend =
+    prevExpense === 0
+      ? currExpense > 0
+        ? 'Spending started this month (no expenses recorded last month).'
+        : 'No expense data for either month yet.'
+      : expenseDelta > 0
+        ? `You're spending ${Math.round((expenseDelta / prevExpense) * 100)}% more than last month.`
+        : expenseDelta < 0
+          ? `You're spending ${Math.round((Math.abs(expenseDelta) / prevExpense) * 100)}% less than last month.`
+          : 'Your spending matches last month exactly.';
+
+  return {
+    text: `${formatMonthLabel(month)} vs ${formatMonthLabel(prev)}: ${trend}`,
+    bullets,
+    actions: [{ label: 'Open reports', route: '/reports' }],
+    meta: { intent: 'month_comparison', confidence: 0.9, month },
+  };
+}
+
+function answerInsights(ctx: AssistantContext, month: string, todayISO: string): AssistantReply {
+  const insights = buildSpendingInsights(ctx, month, todayISO);
+  const summary = answerMonthSummary(ctx, month, 'all');
+  return {
+    text: insights.length > 0 ? `Here are a few things I noticed for ${formatMonthLabel(month)}:` : summary.text,
+    bullets: insights.length > 0 ? insights : summary.bullets,
+    actions: summary.actions,
+    meta: { intent: 'insights', confidence: 0.75, month },
+  };
+}
+
+function answerSearchTransactions(input: string, ctx: AssistantContext, todayISO: string): AssistantReply | null {
+  const lower = input.toLowerCase();
+  const m = /\b(?:find|search|show|list)\s+(?:transactions?\s+)?(?:for\s+)?["']?([a-z0-9 ]{2,30})["']?/.exec(lower);
+  if (!m) return null;
+  const term = m[1].trim().replace(/\b(transactions?|expenses?|payments?)\b/g, '').trim();
+  if (!term || term.length < 2) return null;
+  // avoid stealing normal intents
+  if (/\b(budget|goal|balance|summary|report|afford|recent|biggest|top|compare)\b/.test(term)) return null;
+
+  const matches = ctx.transactions
+    .filter((t) => {
+      const hay = `${t.note} ${t.category}`.toLowerCase();
+      return hay.includes(term);
+    })
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+    .slice(0, 6);
+  if (matches.length === 0) {
+    return {
+      text: `I couldn't find transactions matching "${term}".`,
+      suggestions: ['Show recent transactions', 'This month summary'],
+      meta: { intent: 'search', confidence: 0.6 },
+    };
+  }
+  const total = matches.reduce((s, t) => s + (t.type === 'expense' ? t.amount : 0), 0);
+  const accountNames = new Map(ctx.accounts.map((a) => [a.id, a.name]));
+  return {
+    text: `Found ${matches.length} transaction${matches.length === 1 ? '' : 's'} matching "${term}"${total > 0 ? ` (expenses: ${formatMoney(total)})` : ''}:`,
+    bullets: matches.map((t) => {
+      const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '-' : '';
+      const label = t.note || t.category || 'Transaction';
+      const acct = accountNames.get(t.accountId);
+      return `${formatShortDate(t.date, todayISO)} • ${label}: ${sign}${formatMoney(t.amount)}${acct ? ` • ${acct}` : ''}`;
+    }),
+    actions: [{ label: 'Open activity', route: '/(tabs)/activity' }],
+    meta: { intent: 'search', confidence: 0.8 },
+  };
+}
+
+function pickContextualSuggestions(ctx: AssistantContext, month: string, todayISO: string): string[] {
+  const suggestions: string[] = [];
+  const lines = getBudgetLines(ctx.budgets, ctx.transactions, month);
+  const over = lines.filter((l) => l.remaining < 0);
+  if (over.length > 0) suggestions.push('Am I over budget?');
+  if (ctx.accounts.length === 0) suggestions.push('Add an account');
+  if (ctx.budgets.length === 0) suggestions.push('Create a budget');
+  if (ctx.goals.length > 0) suggestions.push('How are my goals?');
+  const recent = [...ctx.transactions].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  if (recent?.category && recent.type === 'expense') suggestions.push(`How much did I spend on ${recent.category}?`);
+  suggestions.push('How much can I spend today?');
+  suggestions.push('Compare to last month');
+  suggestions.push('Show recent transactions');
+  // de-dupe while preserving order, limit 4
+  return [...new Set(suggestions)].slice(0, 4);
 }
 
 function parseTargetMonth(lower: string, currentMonth: string): string {
@@ -1060,16 +1330,17 @@ function answerTopExpenses(ctx: AssistantContext, month: string): AssistantReply
 
 function helpReply(): AssistantReply {
   return {
-    text: 'I run entirely on your device — no internet or account needed. I can log transactions from plain text and answer questions about your money.',
+    text: 'I run entirely on your device — no internet or account needed. I can log transactions, answer money questions, and surface quick insights from your data.',
     bullets: [
-      'Log spending: "Spent ₹240 on lunch yesterday"',
-      'Log income: "Received ₹15,000 freelance"',
-      'Budgets: "Am I over budget?"',
-      'Category totals: "How much did I spend on Food?"',
-      'Affordability: "Can I afford ₹5,000?"',
-      'Balances, goals & monthly summaries',
+      'Log: "Spent ₹240 on lunch yesterday" / "Received ₹15,000 freelance"',
+      'Budgets: "Am I over budget?" • "How much can I spend today?"',
+      'Spending: "Food spending last month" • "Biggest expenses"',
+      'Trends: "Compare to last month" • "Any insights?"',
+      'Find: "Show recent transactions" • "Find uber"',
+      'Balances, goals, affordability, and monthly summaries',
     ],
-    suggestions: ASSISTANT_SUGGESTIONS.slice(0, 4),
+    suggestions: ['Spent ₹240 on lunch', 'How much can I spend today?', 'Compare to last month', 'Any insights?'],
+    meta: { intent: 'help', confidence: 1 },
   };
 }
 
@@ -1135,30 +1406,35 @@ export function askAssistant(rawInput: string, ctx: AssistantContext): Assistant
           { label: 'Open budgets', route: '/budgets' },
           { label: 'Add budget', route: '/budgets/add' },
         ],
+        meta: { intent: 'navigate', confidence: 0.95 },
       };
     }
     if (/goal/.test(lower)) {
       return {
         text: 'Jump straight to your goals:',
         actions: [{ label: 'Open goals', route: '/goals' }],
+        meta: { intent: 'navigate', confidence: 0.95 },
       };
     }
     if (/report/.test(lower)) {
       return {
         text: 'Open your full financial reports:',
         actions: [{ label: 'Open reports', route: '/reports' }],
+        meta: { intent: 'navigate', confidence: 0.95 },
       };
     }
     if (/wallet/.test(lower)) {
       return {
         text: 'View all your accounts and balances:',
         actions: [{ label: 'Open wallets', route: '/(tabs)/wallets' }],
+        meta: { intent: 'navigate', confidence: 0.95 },
       };
     }
     if (/activity/.test(lower)) {
       return {
         text: 'View your transaction history:',
         actions: [{ label: 'Open activity', route: '/(tabs)/activity' }],
+        meta: { intent: 'navigate', confidence: 0.95 },
       };
     }
   }
@@ -1168,7 +1444,7 @@ export function askAssistant(rawInput: string, ctx: AssistantContext): Assistant
     /\b(can i|could i|should i)\s+(?:afford|buy|spend)\b/.test(lower) &&
     (parseAmount(input) > 0 || /afford/.test(lower))
   ) {
-    return answerAfford(input, ctx, currentMonth);
+    return { ...answerAfford(input, ctx, currentMonth), meta: { intent: 'affordability', confidence: 0.9, month: currentMonth } };
   }
 
   // 4. Budget status ("Am I over budget?", "budget status", "add a budget")
@@ -1182,13 +1458,13 @@ export function askAssistant(rawInput: string, ctx: AssistantContext): Assistant
     /\bbudgets?\b/.test(lower) &&
     (isQuestion || /status|over|left|remaining|summary|limits|how/.test(lower))
   ) {
-    return answerBudgetStatus(ctx, targetMonth);
+    return { ...answerBudgetStatus(ctx, targetMonth), meta: { intent: 'budget_status', confidence: 0.95, month: targetMonth } };
   }
 
   // 5. Category-specific spending ("How much did I spend on Food?", "food spending last month")
   const mentionedCategories = extractMentionedExpenseCategories(lower);
   if (mentionedCategories.length > 0 && (isQuestion || /\b(spending|total)\b/.test(lower))) {
-    return answerCategorySpend(mentionedCategories, ctx, targetMonth);
+    return { ...answerCategorySpend(mentionedCategories, ctx, targetMonth), meta: { intent: 'category_spend', confidence: 0.9, month: targetMonth } };
   }
 
   // 6. Biggest / top expenses
@@ -1196,8 +1472,42 @@ export function askAssistant(rawInput: string, ctx: AssistantContext): Assistant
     /\b(biggest|largest|highest|most expensive|top)\b/.test(lower) &&
     /\b(expense|expenses|spend|spending|purchase|purchases|transaction)/.test(lower)
   ) {
-    return answerTopExpenses(ctx, targetMonth);
+    return { ...answerTopExpenses(ctx, targetMonth), meta: { intent: 'top_expenses', confidence: 0.9, month: targetMonth } };
   }
+
+  // 6b. Recent transactions / history
+  if ((/\b(recent|latest|last)\b/.test(lower) && /\b(transactions?|payments?|expenses?|activity|history)\b/.test(lower)) || /^recent$/.test(lower)) {
+    return answerRecentTransactions(ctx, todayISO, 6);
+  }
+
+  // 6c. Daily safe spend / "how much can I spend today"
+  if (
+    (/\b(how much|what)\b/.test(lower) && /\b(spend|safe|left)\b/.test(lower) && /\b(today|daily|day|per day)\b/.test(lower)) ||
+    /\b(daily limit|safe to spend|spend today)\b/.test(lower)
+  ) {
+    return answerDailySafeSpend(ctx, todayISO);
+  }
+
+  // 6d. Month comparison / trend
+  if (/\b(compare|comparison|vs|versus|trend|more than last|less than last)\b/.test(lower) && /\b(month|last month|spending|expense|income)\b/.test(lower)) {
+    // "compare to last month" should compare current month vs previous by default.
+    const explicitMonth = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)\b/.test(lower)
+      ? targetMonth
+      : currentMonth;
+    return answerMonthComparison(ctx, explicitMonth);
+  }
+  if (/\bcompare\b/.test(lower) && /\b(last month|previous month)\b/.test(lower)) {
+    return answerMonthComparison(ctx, currentMonth);
+  }
+
+  // 6e. Insights / advice / warnings
+  if (/\b(insight|insights|advice|tips?|warning|warnings|alert|alerts|anything i should know|how am i doing|financial health)\b/.test(lower)) {
+    return answerInsights(ctx, targetMonth, todayISO);
+  }
+
+  // 6f. Search transactions by free-text term
+  const searchReply = answerSearchTransactions(input, ctx, todayISO);
+  if (searchReply) return searchReply;
 
   // 7. Month summary / income / expense totals
   if (
@@ -1212,17 +1522,17 @@ export function askAssistant(rawInput: string, ctx: AssistantContext): Assistant
         : /\b(expense|expenses)\b/.test(lower) && !/\b(income|summary|overview)\b/.test(lower)
           ? 'expense'
           : 'all';
-    return answerMonthSummary(ctx, targetMonth, focus);
+    return { ...answerMonthSummary(ctx, targetMonth, focus), meta: { intent: 'month_summary', confidence: 0.9, month: targetMonth } };
   }
 
   // 8. Goals
   if (/\bgoals?\b/.test(lower)) {
-    return answerGoals(ctx);
+    return { ...answerGoals(ctx), meta: { intent: 'goals', confidence: 0.95 } };
   }
 
   // 9. Balance / net worth
   if (/\b(balance|net worth|wallets?)\b/.test(lower) || (/accounts?/.test(lower) && isQuestion)) {
-    return answerBalance(ctx);
+    return { ...answerBalance(ctx), meta: { intent: 'balance', confidence: 0.95 } };
   }
 
   // 10. Quick-add transaction logging (statements only, not questions)
@@ -1249,6 +1559,7 @@ export function askAssistant(rawInput: string, ctx: AssistantContext): Assistant
           type === 'income'
             ? ['Received ₹5,000 freelance', 'Salary ₹45,000']
             : ['Spent ₹240 on lunch', 'Paid ₹1,200 for electricity yesterday'],
+        meta: { intent: 'quick_add', confidence: 0.4 },
       };
     }
 
@@ -1258,22 +1569,27 @@ export function askAssistant(rawInput: string, ctx: AssistantContext): Assistant
       return {
         text: `I understood ${type} of ${formatMoney(amount)}, but you need an account before I can save transactions.`,
         actions: [{ label: 'Add an account', route: '/accounts/add' }],
+        meta: { intent: 'quick_add', confidence: 0.7 },
       };
     }
 
     const account = ctx.accounts.find((a) => a.id === draft.accountId);
     const dateLabel = formatShortDate(draft.date, todayISO);
+    const confidence = (categoryFromDraft(draft) !== 'Other' ? 0.9 : 0.72);
     return {
       text: `Looks like ${type === 'income' ? 'an income' : 'an expense'} of ${formatMoney(amount)} under ${
         draft.category
       } (${dateLabel}${account ? ` • ${account.name}` : ''}). Check the details below and tap Save:`,
       draft,
+      meta: { intent: 'quick_add', confidence },
     };
   }
 
-  // 11. Graceful fallback
+  // 11. Graceful fallback (context-aware suggestions)
+  const fallbackSuggestions = pickContextualSuggestions(ctx, targetMonth, todayISO);
   return {
     text: "I didn't quite catch that. I work offline using patterns, so try phrasing it as a transaction or one of these:",
-    suggestions: ASSISTANT_SUGGESTIONS.slice(0, 4),
+    suggestions: fallbackSuggestions.length > 0 ? fallbackSuggestions : ASSISTANT_SUGGESTIONS.slice(0, 4),
+    meta: { intent: 'fallback', confidence: 0.2 },
   };
 }
